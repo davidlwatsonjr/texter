@@ -12,27 +12,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Resolve patched dependencies
-        env:
-          npm_config_engine_strict: 'true'
+      - name: Resolve and audit dependencies on Node 20
         run: |
-          node --version
-          npm --version
-          npm install --package-lock-only --ignore-scripts express@4 twilio@latest
-          npm audit fix --package-lock-only --ignore-scripts || true
-          npm ci --omit=dev --ignore-scripts
-          npm audit --omit=dev --json > /tmp/production-audit.json || test -s /tmp/production-audit.json
-          node -e 'const a=require("/tmp/production-audit.json"); if (!a.metadata) throw new Error(JSON.stringify(a)); console.log(JSON.stringify(a.metadata.vulnerabilities)); for (const [name, v] of Object.entries(a.vulnerabilities)) console.log(name, v.severity, JSON.stringify(v.fixAvailable));'
-      - name: Smoke test service startup
+          npm20() {
+            docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
+              -e npm_config_cache=/tmp/npm -e npm_config_engine_strict=true node:20-alpine npm "$@"
+          }
+          :
+          npm20 audit fix --package-lock-only --ignore-scripts || true
+          npm20 ci --omit=dev --ignore-scripts
+          npm20 audit --omit=dev --json > /tmp/production-audit.json || test -s /tmp/production-audit.json
+          npm20 audit --json > /tmp/full-audit.json || test -s /tmp/full-audit.json
+          node -e 'for (const p of ["production","full"]) {const a=require("/tmp/"+p+"-audit.json"); if (!a.metadata) throw new Error(JSON.stringify(a)); console.log(p, JSON.stringify(a.metadata.vulnerabilities)); for (const [name,v] of Object.entries(a.vulnerabilities)) console.log(p,name,v.severity,JSON.stringify(v.fixAvailable)); if(p==="production" && (a.metadata.vulnerabilities.critical || a.metadata.vulnerabilities.high)) process.exitCode=1;}'
+      - name: Build and smoke test deployment image
         run: |
-          PORT=8080 node src/index.js > /tmp/service.log 2>&1 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/service.log' EXIT
+          docker build -t dependency-check .
+          docker run --name dependency-check -d -e PORT=8080 -e GCS_BUCKET=dependency-smoke-test dependency-check
+          trap 'docker logs dependency-check; docker rm -f dependency-check' EXIT
           for attempt in {1..15}; do
-            if [ "$(curl --max-time 2 -fsS http://localhost:8080/ping 2>/dev/null)" = pong ]; then
+            if docker exec dependency-check node -e 'fetch("http://127.0.0.1:8080/ping").then(async r => {if (!r.ok || await r.text() !== "pong") process.exitCode=1;}).catch(() => {process.exitCode=1;});'; then
               exit 0
             fi
-            kill -0 "$pid"
             sleep 1
           done
           exit 1

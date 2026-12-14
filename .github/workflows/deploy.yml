@@ -2,6 +2,8 @@ name: Deploy to Cloud Run
 run-name: Deploy texter from ${{ github.ref_name }}
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:

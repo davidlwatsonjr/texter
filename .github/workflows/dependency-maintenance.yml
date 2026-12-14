@@ -1,0 +1,49 @@
+name: Prepare dependency security updates
+on:
+  push:
+    branches: [codex/dependency-security-updates]
+permissions:
+  contents: write
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Resolve patched dependencies
+        env:
+          npm_config_engine_strict: 'true'
+        run: |
+          node --version
+          npm --version
+          npm install --package-lock-only --ignore-scripts express@4 twilio@latest
+          npm audit fix --package-lock-only --ignore-scripts || true
+          npm ci --omit=dev --ignore-scripts
+          npm audit --omit=dev --json > /tmp/production-audit.json || test -s /tmp/production-audit.json
+          node -e 'const a=require("/tmp/production-audit.json"); if (!a.metadata) throw new Error(JSON.stringify(a)); console.log(JSON.stringify(a.metadata.vulnerabilities)); for (const [name, v] of Object.entries(a.vulnerabilities)) console.log(name, v.severity, JSON.stringify(v.fixAvailable));'
+      - name: Smoke test service startup
+        run: |
+          PORT=8080 node src/index.js > /tmp/service.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/service.log' EXIT
+          for attempt in {1..15}; do
+            if [ "$(curl --max-time 2 -fsS http://localhost:8080/ping 2>/dev/null)" = pong ]; then
+              exit 0
+            fi
+            kill -0 "$pid"
+            sleep 1
+          done
+          exit 1
+      - name: Commit validated npm manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add package.json package-lock.json
+          git diff --cached --quiet && exit 0
+          git commit -m 'Update vulnerable npm dependencies'
+          gh auth setup-git
+          git push origin HEAD:refs/heads/codex/dependency-security-updates

@@ -1,4 +1,4 @@
-# Use the official lightweight Node.js 20 image.
+# Use the official lightweight Node.js 24 image.
 # https://hub.docker.com/_/node
 FROM node:20-alpine
 

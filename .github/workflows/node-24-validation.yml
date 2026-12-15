@@ -19,12 +19,13 @@ jobs:
             docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e npm_config_cache=/tmp/npm -e npm_config_engine_strict=true node:24-alpine npm "$@"
           }
           npm24 install --package-lock-only --ignore-scripts express@4
+          npm24 install --save-dev --package-lock-only --ignore-scripts eslint@latest
           npm24 audit fix --package-lock-only --ignore-scripts || true
           npm24 ci --ignore-scripts
           npm24 audit --json > /tmp/full.json || test -s /tmp/full.json
           npm24 audit --omit=dev --json > /tmp/production.json || test -s /tmp/production.json
-          node -e 'for (const p of ["full","production"]) {const a=require("/tmp/"+p+".json"); if(!a.metadata) throw new Error(JSON.stringify(a)); console.log("AUDIT",p,JSON.stringify(a.metadata.vulnerabilities)); for(const [n,v] of Object.entries(a.vulnerabilities)) console.log("FINDING",p,n,v.severity,JSON.stringify(v.fixAvailable),JSON.stringify(v.via.map(x=>typeof x==="string"?x:[x.title,x.range]))); if(a.metadata.vulnerabilities.critical || a.metadata.vulnerabilities.high) process.exitCode=1;}'
-          find . -maxdepth 1 -iname '*eslint*'
+          node -e 'for (const p of ["full","production"]) {const a=require("/tmp/"+p+".json"); if(!a.metadata) throw new Error(JSON.stringify(a)); console.log("AUDIT",p,JSON.stringify(a.metadata.vulnerabilities)); for(const [n,v] of Object.entries(a.vulnerabilities)) console.log("FINDING",p,n,v.severity,JSON.stringify(v.fixAvailable),JSON.stringify(v.via.map(x=>typeof x==="string"?x:[x.title,x.range]))); if(a.metadata.vulnerabilities.critical || a.metadata.vulnerabilities.high || a.metadata.vulnerabilities.moderate) process.exitCode=1;}'
+          npm24 exec -- eslint --version
       - name: Build and smoke test
         run: |
           docker build -t node24-check .

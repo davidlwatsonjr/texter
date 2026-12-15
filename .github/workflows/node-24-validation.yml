@@ -1,0 +1,48 @@
+name: Validate Node 24 and dependencies
+on:
+  push:
+    branches: [codex/node-24-dependency-updates]
+permissions:
+  contents: write
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Upgrade and audit on Node 24
+        run: |
+          sed -i -e 's/^FROM node:20-alpine$/FROM node:24-alpine/' -e 's/lightweight Node.js 20 image/lightweight Node.js 24 image/' Dockerfile
+          npm24() {
+            docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e npm_config_cache=/tmp/npm -e npm_config_engine_strict=true node:24-alpine npm "$@"
+          }
+          npm24 install --package-lock-only --ignore-scripts express@4
+          npm24 audit fix --package-lock-only --ignore-scripts || true
+          npm24 ci --ignore-scripts
+          npm24 audit --json > /tmp/full.json || test -s /tmp/full.json
+          npm24 audit --omit=dev --json > /tmp/production.json || test -s /tmp/production.json
+          node -e 'for (const p of ["full","production"]) {const a=require("/tmp/"+p+".json"); if(!a.metadata) throw new Error(JSON.stringify(a)); console.log("AUDIT",p,JSON.stringify(a.metadata.vulnerabilities)); for(const [n,v] of Object.entries(a.vulnerabilities)) console.log("FINDING",p,n,v.severity,JSON.stringify(v.fixAvailable),JSON.stringify(v.via.map(x=>typeof x==="string"?x:[x.title,x.range]))); if(a.metadata.vulnerabilities.critical || a.metadata.vulnerabilities.high) process.exitCode=1;}'
+          find . -maxdepth 1 -iname '*eslint*'
+      - name: Build and smoke test
+        run: |
+          docker build -t node24-check .
+          docker run --name node24-check -d -e PORT=8080 -e GCS_BUCKET=node24-smoke-test node24-check
+          trap 'docker logs node24-check; docker rm -f node24-check' EXIT
+          for attempt in {1..15}; do
+            if docker exec node24-check node -e 'fetch("http://127.0.0.1:8080/ping").then(async r=>{if(!r.ok || await r.text()!=="pong") process.exitCode=1}).catch(()=>{process.exitCode=1})'; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Commit validated changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Dockerfile package.json package-lock.json
+          git diff --cached --quiet && exit 0
+          git commit -m 'Upgrade to Node 24 and patch npm dependencies'
+          gh auth setup-git
+          git push origin HEAD:refs/heads/codex/node-24-dependency-updates

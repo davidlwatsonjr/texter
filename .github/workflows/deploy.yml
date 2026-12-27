@@ -18,6 +18,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      release_plan: ${{ steps.release.outputs.plan }}
     permissions:
       contents: read
       id-token: write
@@ -43,6 +45,24 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Prepare production release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          node --test scripts/release.test.mjs
+          if [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            node scripts/release.mjs check "$BEFORE_SHA"
+          fi
+          node scripts/release.mjs prepare v api
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
@@ -102,3 +122,24 @@ jobs:
             echo "- URL: $SERVICE_URL"
             echo "- Health check: passed"
           } >> "$GITHUB_STEP_SUMMARY"
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_PLAN: ${{ needs.deploy.outputs.release_plan }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release.mjs publish

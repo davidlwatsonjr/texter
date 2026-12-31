@@ -1,6 +1,7 @@
 # Cloud Run deployment
 
 The Deploy to Cloud Run workflow runs on pushes to `main`, including merges.
+Pushes that change only docs or non-deploy workflows are skipped.
 Run workflow is also available on `main`.
 
 Each run deploys the checked-out commit of texter to the existing Cloud Run
